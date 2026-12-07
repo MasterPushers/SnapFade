@@ -16,7 +16,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.MediaStore.Images.Media
-import android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY
+import android.provider.MediaStore.VOLUME_EXTERNAL
 import android.provider.Settings
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -33,10 +33,11 @@ class ShotService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var overlay: View? = null
-    private var lastId = -1L
+    private val seen = HashSet<Long>()
+    private val pendingDeletes = HashMap<String, Runnable>() // shot name -> its delayed gallery delete
     private var savedName: String? = null
     private val wm by lazy { getSystemService(WindowManager::class.java) }
-    private val images: Uri = Media.getContentUri(VOLUME_EXTERNAL_PRIMARY)
+    private val images: Uri = Media.getContentUri(VOLUME_EXTERNAL) // every volume: screenshots may be saved to an SD card
     private val dismissRunnable = Runnable { removeOverlay() }
 
     private val observer = object : ContentObserver(handler) {
@@ -57,6 +58,8 @@ class ShotService : Service() {
     override fun onDestroy() {
         running = false
         contentResolver.unregisterContentObserver(observer)
+        // turning off must not strand shots in the gallery
+        pendingDeletes.values.toList().forEach { handler.removeCallbacks(it); it.run() }
         removeOverlay()
         super.onDestroy()
     }
@@ -85,7 +88,7 @@ class ShotService : Service() {
         val since = System.currentTimeMillis() / 1000 - 20
         contentResolver.query(
             images,
-            arrayOf(Media._ID, Media.DISPLAY_NAME, Media.OWNER_PACKAGE_NAME),
+            arrayOf(Media._ID, Media.DISPLAY_NAME, Media.OWNER_PACKAGE_NAME, Media.DATE_ADDED),
             "${Media.DATE_ADDED} >= ? AND (${Media.RELATIVE_PATH} LIKE '%Screenshot%' OR ${Media.DISPLAY_NAME} LIKE 'Screenshot%')",
             arrayOf(since.toString()),
             "${Media.DATE_ADDED} DESC, ${Media._ID} DESC"
@@ -93,20 +96,27 @@ class ShotService : Service() {
             if (!c.moveToFirst()) return
             val id = c.getLong(0)
             val name = c.getString(1)
-            if (id == lastId || c.getString(2) == packageName || name == savedName) return // seen, or our own Save
-            lastId = id
-            grab(ContentUris.withAppendedId(images, id), name)
+            if (c.getString(2) == packageName || name == savedName || !seen.add(id)) return // our own Save, or seen
+            // an old shot pasted by a file manager is not a capture; one we hold is our own edit coming back
+            if (Shots.isStale(name, c.getLong(3)) && !File(Shots.dir(this), name).exists()) return
+            if (!grab(ContentUris.withAppendedId(images, id), name)) seen.remove(id) // look again on its next change
         }
     }
 
-    private fun grab(src: Uri, name: String) {
+    /** False while there is nothing to read: some apps add the gallery row before they write the file. */
+    private fun grab(src: Uri, name: String): Boolean {
         Shots.sweep(this)
-        val file = File(Shots.dir(this), name)
-        contentResolver.openInputStream(src)?.use { i -> file.outputStream().use { i.copyTo(it) } } ?: return
-        contentResolver.delete(src, null, null)
+        val bytes = runCatching { contentResolver.openInputStream(src)?.use { it.readBytes() } }.getOrNull()
+        if (bytes == null || bytes.isEmpty()) return false
+        val file = File(Shots.dir(this), name).apply { writeBytes(bytes) }
+        // other apps are handed the gallery file and read it back (on-screen translation), so it outlives the grab
+        val delete = Runnable { pendingDeletes.remove(name); contentResolver.delete(src, null, null) }
+        pendingDeletes[name] = delete
+        handler.postDelayed(delete, DELETE_DELAY_MS)
         Shots.copyToClipboard(this, file)
         Shots.scheduleExpiry(this, file)
         showOverlay(file)
+        return true
     }
 
     private fun showOverlay(file: File) {
@@ -115,7 +125,8 @@ class ShotService : Service() {
 
         val view = LayoutInflater.from(this).inflate(R.layout.overlay_shot, null)
         view.findViewById<View>(R.id.save).setOnClickListener {
-            saveToGallery(file)
+            // still in the gallery during the delete delay: leaving it there is the save
+            pendingDeletes.remove(file.name)?.let(handler::removeCallbacks) ?: saveToGallery(file)
             toast(getString(R.string.saved))
             removeOverlay()
         }
@@ -163,6 +174,7 @@ class ShotService : Service() {
 
     companion object {
         const val OVERLAY_MS = 6_000L
+        const val DELETE_DELAY_MS = 10_000L // longer than the popup, so Save always finds the original
         const val OVERLAY_BOTTOM_DP = 110
         const val OVERLAY_END_DP = 16
         private const val CHANNEL = "quiet"
