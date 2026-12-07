@@ -52,6 +52,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 # Grant permissions via adb (skips the Settings round-trips)
 adb shell appops set app.snapfade SYSTEM_ALERT_WINDOW allow
 adb shell appops set app.snapfade MANAGE_EXTERNAL_STORAGE allow
+
+# End-to-end check on the connected emulator, or on one emulator per installed Android version
+scripts/e2e.sh
+scripts/e2e-all.sh
 ```
 
 **minSdk 30** (Android 11). Tested on vivo V2303 (Android 15, Funtouch 15).
@@ -61,7 +65,7 @@ adb shell appops set app.snapfade MANAGE_EXTERNAL_STORAGE allow
 ```
 ShotService (foreground Service, specialUse)
 ├── ContentObserver on MediaStore  → detects new screenshots
-├── grab()                         → cache file, delete gallery copy, clipboard, schedule expiry
+├── grab()                         → cache file, clipboard, schedule expiry, delete gallery copy 10 s later
 └── showOverlay()                  → TYPE_APPLICATION_OVERLAY popup at the bottom (Save / Edit / Share / dismiss)
 
 BootReceiver           → restarts ShotService after reboot if the user turned it on
@@ -87,12 +91,14 @@ MainActivity           → ListView of cached shots, live-refreshing via FileObs
 - **Per-file WorkManager jobs:** each screenshot gets its own timer. More precise than a single periodic sweep.
 - **Overlay bottom-right:** pill ~110dp above the bottom edge, right-aligned, where the thumb already is. OEM screenshot previews (vivo, Pixel, Samsung) occupy the bottom-left, so the right side stays clear. `ShotService.OVERLAY_BOTTOM_DP` / `OVERLAY_END_DP` are the knobs.
 - **Edit hands out a read-only URI:** Pixel Markup truncates a writable FileProvider file on open (0 bytes, blank canvas), so editors never get write access to the cached shot. They save a new file instead; if its name starts with `Screenshot` the observer catches it and it becomes the new temporary shot (same name replaces the original).
+- **Gallery copy outlives the grab by 10 s:** on-screen translators and similar tools are handed the gallery file and read it back, so deleting it at once breaks them. Clipboard and popup stay immediate; Save inside that window just cancels the delete. `ShotService.DELETE_DELAY_MS` is the knob.
+- **Only fresh captures are taken:** a file manager, sync or restore that copies an old screenshot creates a new gallery row that looks like a capture. The capture time in the file name gives it away: if it is not the row's creation time (allowing any timezone offset), the file is left alone. `Shots.isStale()`.
 - **R8 minification:** shrinks the APK from 7.4MB to under 500KB by stripping unused AndroidX classes.
 
 ## Limitations
 
 - Sideload only. `MANAGE_EXTERNAL_STORAGE` won't pass Play Store review for this use case.
-- Detection matches `RELATIVE_PATH LIKE '%Screenshot%'` or filenames starting with `Screenshot`. Covers stock Android, Samsung, Xiaomi, vivo. May need tuning for unusual OEMs.
+- Detection matches `RELATIVE_PATH LIKE '%Screenshot%'` or filenames starting with `Screenshot`. All storage volumes are watched, so a screenshot folder on an SD card works too. Covers stock Android, Samsung, Xiaomi, vivo. May need tuning for unusual OEMs.
 - Pasting works in apps that accept image content (Gmail, WhatsApp, Telegram, Slack, Keep). Plain text fields ignore it.
 - Background apps can't read the clipboard on Android 10+, so after expiry the clip entry may still appear but the backing file is gone.
 

@@ -18,7 +18,10 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 object Shots {
     const val CLIP_LABEL = "SnapFade"
@@ -40,6 +43,22 @@ object Shots {
     fun isEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ENABLED, false)
 
     fun setEnabled(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean(KEY_ENABLED, on).apply()
+
+    private val stamp = SimpleDateFormat("yyyyMMddHHmmss", Locale.US).apply { isLenient = false }
+
+    /**
+     * True when the capture time in a screenshot's name is not the time its gallery row was
+     * created: an old shot that a file manager, sync or restore has just copied, not a new capture.
+     * OEMs write the name in local time or UTC, so any whole quarter-hour offset counts as a match.
+     * A name without a timestamp cannot be judged and passes.
+     */
+    fun isStale(name: String, addedSec: Long): Boolean {
+        val shot = runCatching { stamp.parse(name.filter(Char::isDigit).take(14)) }.getOrNull() ?: return false
+        val off = abs(addedSec - shot.time / 1000)
+        // ponytail: a copy of a shot under 15 h old still lines up with the quarter-hour grid about
+        // 1 time in 8; compare EXIF DATE_TAKEN as well if that ever bites
+        return off > 15 * 3600 || (off + 60) % 900 > 120
+    }
 
     fun dir(ctx: Context): File = File(ctx.cacheDir, "shots").apply { mkdirs() }
 
