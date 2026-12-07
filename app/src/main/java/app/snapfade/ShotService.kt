@@ -11,7 +11,6 @@ import android.content.Intent
 import android.database.ContentObserver
 import android.graphics.PixelFormat
 import android.net.Uri
-import android.os.Environment
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -81,7 +80,7 @@ class ShotService : Service() {
     }
 
     private fun onMediaChanged() {
-        if (!Environment.isExternalStorageManager()) return // need All files access to delete
+        if (!Shots.hasMediaAccess(this)) return // could not delete it from the gallery anyway
         val since = System.currentTimeMillis() / 1000 - 20
         contentResolver.query(
             images,
@@ -103,10 +102,22 @@ class ShotService : Service() {
         Shots.sweep(this)
         val file = File(Shots.dir(this), name)
         contentResolver.openInputStream(src)?.use { i -> file.outputStream().use { i.copyTo(it) } } ?: return
-        contentResolver.delete(src, null, null)
+        Shots.deleteFromGallery(this, src)
+        if (!Shots.legacyStorage) handler.postDelayed({ checkDeleted(src) }, DELETE_CHECK_MS)
         Shots.copyToClipboard(this, file)
         Shots.scheduleExpiry(this, file)
         showOverlay(file)
+    }
+
+    /**
+     * The 12+ delete starts an Activity from the background. Stock Android allows that with the
+     * overlay permission, but some OEM ROMs (vivo, Xiaomi, Oppo) drop it silently behind their own
+     * "background pop-ups" switch, so the only way to know is to look whether the file is gone.
+     */
+    private fun checkDeleted(src: Uri) {
+        val stuck = Shots.inGallery(this, src)
+        Shots.setDeleteBlocked(this, stuck)
+        if (stuck) Toast.makeText(this, R.string.delete_blocked, Toast.LENGTH_LONG).show()
     }
 
     private fun showOverlay(file: File) {
@@ -163,6 +174,7 @@ class ShotService : Service() {
 
     companion object {
         const val OVERLAY_MS = 6_000L
+        const val DELETE_CHECK_MS = 3_000L // the delete itself takes well under a second
         const val OVERLAY_BOTTOM_DP = 110
         const val OVERLAY_END_DP = 16
         private const val CHANNEL = "quiet"
