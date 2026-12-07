@@ -60,6 +60,11 @@
             android:text="@string/allow_media" />
 
         <Button
+            android:id="@+id/popups"
+            style="@style/Btn.Outline"
+            android:text="@string/open_app_permissions" />
+
+        <Button
             android:id="@+id/disable"
             style="@style/Btn.Small"
             android:layout_marginTop="16dp"

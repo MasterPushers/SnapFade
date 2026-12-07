@@ -68,6 +68,9 @@ class MainActivity : Activity() {
                 requestPermissions(arrayOf(Shots.readPermission), 1)
             }
         }
+        findViewById<View>(R.id.popups).setOnClickListener {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        }
         findViewById<View>(R.id.media).setOnClickListener {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 startActivity(Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA, Uri.parse("package:$packageName")))
@@ -107,11 +110,13 @@ class MainActivity : Activity() {
         val overlay = Settings.canDrawOverlays(this)
         val files = Shots.hasMediaAccess(this)
         val ready = running && files
+        val blocked = ready && Shots.isDeleteBlocked(this)
 
         findViewById<TextView>(R.id.status).setText(if (ready) R.string.status_ready else R.string.status_setup)
         findViewById<TextView>(R.id.hint).setText(
             when {
                 !ready -> R.string.hint_setup
+                blocked -> R.string.hint_delete_blocked
                 !overlay -> R.string.hint_no_overlay
                 else -> R.string.hint_ready
             }
@@ -119,6 +124,7 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.enable).visibility = if (running) View.GONE else View.VISIBLE
         findViewById<View>(R.id.disable).visibility = if (running) View.VISIBLE else View.GONE
         findViewById<View>(R.id.overlay).visibility = if (overlay) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.popups).visibility = if (blocked) View.VISIBLE else View.GONE
         findViewById<View>(R.id.files).visibility =
             if (Shots.legacyStorage && !files) View.VISIBLE else View.GONE
         findViewById<View>(R.id.photos).visibility =

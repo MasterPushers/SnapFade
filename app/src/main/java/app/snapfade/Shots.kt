@@ -30,6 +30,7 @@ object Shots {
     private const val PREFS = "snapfade"
     private const val KEY_TTL = "ttl_hours"
     private const val KEY_ENABLED = "enabled"
+    private const val KEY_DELETE_BLOCKED = "delete_blocked"
     const val DEFAULT_TTL_HOURS = 6
     val EXPIRY_OPTIONS = intArrayOf(1, 3, 6, 12, 24)
 
@@ -74,6 +75,16 @@ object Shots {
     fun deleteFromGallery(ctx: Context, uri: Uri) {
         if (legacyStorage) ctx.contentResolver.delete(uri, null, null) else DeleteActivity.start(ctx, uri)
     }
+
+    fun inGallery(ctx: Context, uri: Uri): Boolean =
+        runCatching { ctx.contentResolver.query(uri, arrayOf(Media._ID), null, null, null)?.use { it.count > 0 } }
+            .getOrNull() ?: false
+
+    /** Set when the last gallery delete silently did nothing; the main screen explains what to allow. */
+    fun isDeleteBlocked(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_DELETE_BLOCKED, false)
+
+    fun setDeleteBlocked(ctx: Context, blocked: Boolean) =
+        prefs(ctx).edit().putBoolean(KEY_DELETE_BLOCKED, blocked).apply()
 
     fun dir(ctx: Context): File = File(ctx.cacheDir, "shots").apply { mkdirs() }
 

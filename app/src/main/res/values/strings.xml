@@ -4,6 +4,9 @@
     <string name="status_setup">Setup</string>
     <string name="hint_ready">Screenshots go to the clipboard, not the gallery.</string>
     <string name="hint_setup">Finish the steps below to start catching screenshots.</string>
+    <string name="hint_delete_blocked">Your phone stopped SnapFade from removing the last screenshot from the gallery. Allow it to open windows from the background (vivo, Xiaomi, Oppo: App info, Permissions, background pop-ups), then take another screenshot.</string>
+    <string name="delete_blocked">Screenshot is still in the gallery. Open SnapFade to see why.</string>
+    <string name="open_app_permissions">Open app permissions</string>
     <string name="hint_no_overlay">Running. Allow display over other apps to get the Save popup.</string>
     <string name="turn_on">Turn on</string>
     <string name="turn_off">Turn off</string>

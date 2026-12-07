@@ -93,6 +93,7 @@ MainActivity           → ListView of cached shots, live-refreshing via FileObs
 
 ## Limitations
 
+- Some OEM ROMs (vivo, Xiaomi, Oppo) block activities started from the background behind their own "background pop-ups" switch, even with the overlay permission. The gallery delete then silently does nothing. SnapFade checks 3 s after each grab whether the gallery file is really gone; if not, it shows a toast and the main screen explains what to allow.
 - Sideload only. `MANAGE_MEDIA` and `MANAGE_EXTERNAL_STORAGE` are unlikely to pass Play Store review for this use case.
 - Detection matches `RELATIVE_PATH LIKE '%Screenshot%'` or filenames starting with `Screenshot`. Covers stock Android, Samsung, Xiaomi, vivo. May need tuning for unusual OEMs.
 - Pasting works in apps that accept image content (Gmail, WhatsApp, Telegram, Slack, Keep). Plain text fields ignore it.
