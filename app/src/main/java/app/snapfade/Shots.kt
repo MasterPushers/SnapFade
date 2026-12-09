@@ -20,6 +20,7 @@ import androidx.work.workDataOf
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
@@ -29,6 +30,8 @@ object Shots {
     private const val PREFS = "snapfade"
     private const val KEY_TTL = "ttl_hours"
     private const val KEY_ENABLED = "enabled"
+    private const val KEY_EDITING = "editing"
+    private const val KEY_DELETE = "delete:"
     const val DEFAULT_TTL_HOURS = 6
     val EXPIRY_OPTIONS = intArrayOf(1, 3, 6, 12, 24)
 
@@ -44,7 +47,14 @@ object Shots {
 
     fun setEnabled(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean(KEY_ENABLED, on).apply()
 
-    private val stamp = SimpleDateFormat("yyyyMMddHHmmss", Locale.US).apply { isLenient = false }
+    // read as UTC whatever the phone's zone is: a formatter keeps the zone it was built in, the phone may not
+    private val stamp = SimpleDateFormat("yyyyMMddHHmmss", Locale.US).apply {
+        isLenient = false
+        timeZone = TimeZone.getTimeZone("UTC")
+    }
+
+    /** The capture time in a screenshot's name, digits only. */
+    private fun digits(name: String) = name.filter(Char::isDigit).take(14)
 
     /**
      * True when the capture time in a screenshot's name is not the time its gallery row was
@@ -53,12 +63,29 @@ object Shots {
      * A name without a timestamp cannot be judged and passes.
      */
     fun isStale(name: String, addedSec: Long): Boolean {
-        val shot = runCatching { stamp.parse(name.filter(Char::isDigit).take(14)) }.getOrNull() ?: return false
-        val off = abs(addedSec - shot.time / 1000)
+        val shot = runCatching { stamp.parse(digits(name)) }.getOrNull() ?: return false
+        val lag = addedSec - shot.time / 1000 // the name's zone offset plus the time the row took to appear
         // ponytail: a copy of a shot under 15 h old still lines up with the quarter-hour grid about
-        // 1 time in 8; compare EXIF DATE_TAKEN as well if that ever bites
-        return off > 15 * 3600 || (off + 60) % 900 > 120
+        // 1 time in 8, and a capture whose row appears over 100 s after the time in its name is
+        // missed; compare EXIF DATE_TAKEN as well if either ever bites
+        return abs(lag) > 15 * 3600 || Math.floorMod(lag + 20, 900L) > 120
     }
+
+    /**
+     * True for what an editor saved from the shot last handed to it by [edit]: editors keep the
+     * capture time in the name ("..._edited", "...~2"), so the result looks stale and is ours anyway.
+     */
+    fun isOwnEdit(ctx: Context, name: String) = digits(name) == prefs(ctx).getString(KEY_EDITING, null)
+
+    /** Gallery rows whose delayed delete has not run yet, by shot name. On disk so they survive the process. */
+    fun pendingDeletes(ctx: Context): Map<String, Uri> = prefs(ctx).all
+        .filterKeys { it.startsWith(KEY_DELETE) }
+        .map { (k, v) -> k.removePrefix(KEY_DELETE) to Uri.parse(v.toString()) }.toMap()
+
+    /** commit, not apply: a Save that is lost with the process would be deleted on the next start. */
+    fun setPendingDelete(ctx: Context, name: String, src: Uri?) = prefs(ctx).edit()
+        .apply { if (src == null) remove(KEY_DELETE + name) else putString(KEY_DELETE + name, src.toString()) }
+        .commit()
 
     fun dir(ctx: Context): File = File(ctx.cacheDir, "shots").apply { mkdirs() }
 
@@ -112,13 +139,14 @@ object Shots {
     }
 
     /**
-     * Opens the shot in an image editor (crop, markup). The gallery copy is gone by now, so the
-     * OEM screenshot preview's own Edit button has nothing to open; this is the replacement.
+     * Opens the shot in an image editor (crop, markup). The gallery copy goes after a few seconds,
+     * under the OEM screenshot preview's own Edit button if that is still open; this is the replacement.
      * Read-only grant on purpose: with write access Pixel Markup truncates the file on open
      * (0 bytes, blank canvas). Editors save their result as a new gallery file instead; if it
      * lands in the Screenshots folder the observer picks it up as a fresh temporary shot.
      */
     fun edit(ctx: Context, f: File) {
+        prefs(ctx).edit().putString(KEY_EDITING, digits(f.name)).apply() // for isOwnEdit
         val intent = Intent(Intent.ACTION_EDIT).apply {
             setDataAndType(uri(ctx, f), mime(f))
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)

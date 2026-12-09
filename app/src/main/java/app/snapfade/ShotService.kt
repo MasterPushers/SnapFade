@@ -49,6 +49,11 @@ class ShotService : Service() {
     override fun onCreate() {
         super.onCreate()
         startForeground(NOTIF_ID, notification())
+        // deletes that were still waiting when the process died; a shot we no longer hold stays where it is
+        Shots.pendingDeletes(this).forEach { (name, src) ->
+            if (File(Shots.dir(this), name).exists()) runCatching { contentResolver.delete(src, null, null) }
+            Shots.setPendingDelete(this, name, null)
+        }
         contentResolver.registerContentObserver(images, true, observer)
         running = true
     }
@@ -97,21 +102,37 @@ class ShotService : Service() {
             val id = c.getLong(0)
             val name = c.getString(1)
             if (c.getString(2) == packageName || name == savedName || !seen.add(id)) return // our own Save, or seen
-            // an old shot pasted by a file manager is not a capture; one we hold is our own edit coming back
-            if (Shots.isStale(name, c.getLong(3)) && !File(Shots.dir(this), name).exists()) return
+            // an old shot pasted by a file manager is not a capture, unless it is what an editor saved from Edit
+            if (Shots.isStale(name, c.getLong(3)) && !Shots.isOwnEdit(this, name)) return
             if (!grab(ContentUris.withAppendedId(images, id), name)) seen.remove(id) // look again on its next change
         }
     }
 
     /** False while there is nothing to read: some apps add the gallery row before they write the file. */
+    private fun copy(src: Uri, file: File): Boolean {
+        val tmp = File(cacheDir, "grab.tmp") // not straight into the shot: a failed read must not wipe one we hold
+        val n = runCatching {
+            contentResolver.openInputStream(src)?.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+        }.getOrNull() ?: 0
+        return n > 0 && tmp.renameTo(file)
+    }
+
+    /** False when the row is not readable yet; it is looked at again on its next change. */
     private fun grab(src: Uri, name: String): Boolean {
         Shots.sweep(this)
-        val bytes = runCatching { contentResolver.openInputStream(src)?.use { it.readBytes() } }.getOrNull()
-        if (bytes == null || bytes.isEmpty()) return false
-        val file = File(Shots.dir(this), name).apply { writeBytes(bytes) }
+        val file = File(Shots.dir(this), name)
+        if (!copy(src, file)) return false
         // other apps are handed the gallery file and read it back (on-screen translation), so it outlives the grab
-        val delete = Runnable { pendingDeletes.remove(name); contentResolver.delete(src, null, null) }
+        val delete = Runnable {
+            pendingDeletes.remove(name)
+            // a different size by now: it was still being written at the grab, or edited in place. Keep the final one.
+            val size = runCatching { contentResolver.openFileDescriptor(src, "r")?.use { it.statSize } }.getOrNull()
+            if (file.exists() && size != file.length()) copy(src, file)
+            contentResolver.delete(src, null, null)
+            Shots.setPendingDelete(this, name, null)
+        }
         pendingDeletes[name] = delete
+        Shots.setPendingDelete(this, name, src) // on disk too: the process can die inside the delay
         handler.postDelayed(delete, DELETE_DELAY_MS)
         Shots.copyToClipboard(this, file)
         Shots.scheduleExpiry(this, file)
@@ -126,7 +147,10 @@ class ShotService : Service() {
         val view = LayoutInflater.from(this).inflate(R.layout.overlay_shot, null)
         view.findViewById<View>(R.id.save).setOnClickListener {
             // still in the gallery during the delete delay: leaving it there is the save
-            pendingDeletes.remove(file.name)?.let(handler::removeCallbacks) ?: saveToGallery(file)
+            pendingDeletes.remove(file.name)?.let {
+                handler.removeCallbacks(it)
+                Shots.setPendingDelete(this, file.name, null)
+            } ?: saveToGallery(file)
             toast(getString(R.string.saved))
             removeOverlay()
         }

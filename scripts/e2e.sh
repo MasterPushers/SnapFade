@@ -31,10 +31,10 @@ check() { # check <what should be true> <command...>
         fails=$((fails + 1))
     fi
 }
-tap() { # tap the view showing exactly this text
+tap() { # tap the first view with exactly this text or description
     local b
     dev uiautomator dump /sdcard/e2e-ui.xml >/dev/null 2>&1
-    b=$(dev cat /sdcard/e2e-ui.xml | tr '>' '\n' | grep -F "text=\"$1\"" | head -1 |
+    b=$(dev cat /sdcard/e2e-ui.xml | tr '>' '\n' | grep -E "(text|content-desc)=\"$1\"" | head -1 |
         sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/')
     [ -n "$b" ] || return 1
     # shellcheck disable=SC2086
@@ -65,6 +65,7 @@ new_shot() { # the first cached shot that was not there before; sets $shot
     shot=$(cache | grep -v -Fx -f <(echo "$before") | head -1)
     [ -n "$shot" ]
 }
+size_cached() { dev run-as $PKG stat -c %s "cache/shots/$1"; }
 has_disk() { [ -n "$(dev sm list-disks)" ]; }
 sd_volume() { dev sm list-volumes public | awk '$2 == "mounted" { print tolower($3); exit }'; }
 sd_ready() {
@@ -79,9 +80,9 @@ adb install -r -g "$APK" >/dev/null || exit 1
 # a first boot can drop grants made right after an install: make them until they are still there 5 s later
 wait_for 60 granted || { echo "could not grant SnapFade its permissions"; exit 1; }
 dev am force-stop $PKG # the reinstall restarts the service by itself; start from a known state
-old=Screenshot_20200102-030405.png
-unplant $old # leftovers of an earlier failed run
-dev run-as $PKG rm -f cache/shots/$old
+# last year's date in the name, a new name on every run: SnapFade remembers the last shot it sent to an editor
+old=Screenshot_$(($(dev date +%Y) - 1))0102-$(dev date +%H%M%S).png
+edited=${old%.png}_edited.png
 dev input keyevent KEYCODE_WAKEUP
 dev wm dismiss-keyguard
 dev screencap -p /data/local/tmp/e2e.png
@@ -102,17 +103,23 @@ check "not taken into the cache" not cached $old
 check "still in the gallery" in_gallery $old
 unplant $old
 
-echo "2. unless SnapFade holds a shot by that name: its own edit coming back from an editor"
-dev run-as $PKG touch cache/shots/$old
-plant external_primary Pictures/e2e/ $old
-check "taken out of the gallery" wait_for 30 not in_gallery $old
-dev run-as $PKG rm -f cache/shots/$old
+echo "2. unless it is what an editor saved from a shot that Edit handed to it"
+dev run-as $PKG touch cache/shots/$old # newest shot, so the first row of the list
+dev input keyevent KEYCODE_HOME
+dev am start -W -n $PKG/.MainActivity >/dev/null # coming back redraws the list
+check "Edit tapped in the list" wait_for 10 tap Edit
+sleep 1
+dev input keyevent KEYCODE_HOME # away from the editor chooser
+plant external_primary Pictures/e2e/ $edited
+check "taken out of the gallery" wait_for 30 not in_gallery $edited
+dev run-as $PKG rm -f cache/shots/$old cache/shots/$edited
 
 echo "3. a new screenshot is taken, stays in the gallery briefly, then leaves it"
 before=$(cache)
 dev input keyevent KEYCODE_SYSRQ
 if wait_for 20 new_shot; then
     echo "  ok    cached as $shot"
+    check "cached copy has the image in it" [ "$(size_cached "$shot")" -gt 0 ]
     check "gallery copy outlives the grab" in_gallery "$shot"
     check "gallery copy removed after the delay" wait_for 25 not in_gallery "$shot"
     before=$(cache)
@@ -124,14 +131,30 @@ echo "4. a screenshot saved to an SD card is taken too"
 if wait_for 60 sd_ready; then
     plant "$(sd_volume)" DCIM/Screenshots/ "Screenshot_$(dev date +%Y%m%d-%H%M%S).png"
     check "cached" wait_for 20 new_shot
+    # the file grows after the grab, as one still being written would
+    sd=/storage/$(sd_volume | tr a-z A-Z)/DCIM/Screenshots/${shot:-none}
+    dev "cat /data/local/tmp/e2e.png >> $sd"
     check "removed from the SD card" wait_for 25 not in_gallery "${shot:-Screenshot_}"
+    check "cached copy is the whole file" [ "$(size_cached "${shot:-none}")" = $(($(dev stat -c %s /data/local/tmp/e2e.png) * 2)) ]
 elif [ -n "$emulator" ]; then
     check "virtual SD card mounted" false
 else
     echo "  skip  no removable volume"
 fi
 
-check "service still running" running
+echo "5. a delete that is waiting when the process dies happens on the restart"
+before=$(cache)
+dev input keyevent KEYCODE_SYSRQ
+if wait_for 20 new_shot; then
+    pid=$(dev pidof $PKG)
+    dev run-as $PKG kill -TERM "$pid" # SELinux refuses run-as a kill -9 before Android 14
+    check "process killed" wait_for 10 eval '[ "$(dev pidof $PKG)" != "$pid" ]'
+    check "gallery copy removed" wait_for 40 not in_gallery "$shot"
+else
+    check "screenshot reached the cache" false
+fi
+
+check "service still running" wait_for 30 running
 check "permissions still granted" eval "dev appops get $PKG MANAGE_EXTERNAL_STORAGE | grep -q allow"
 echo "$fails failed"
 if [ $fails -gt 0 ]; then

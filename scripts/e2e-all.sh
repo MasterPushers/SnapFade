@@ -10,7 +10,7 @@ PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-t
 PORT=5580 # away from the default 5554, so an emulator you already have open is left alone
 export ANDROID_SERIAL=emulator-$PORT
 abi=$([ "$(uname -m)" = arm64 ] && echo arm64-v8a || echo x86_64)
-devices=(small_phone pixel_4a medium_tablet pixel_6 pixel_8 pixel_9_pro_xl) # a different screen per version
+devices=(small_phone pixel_4a medium_tablet pixel_6 pixel_8 pixel_9_pro_xl pixel_fold) # a different screen per version
 
 apis=("$@")
 # shellcheck disable=SC2012,SC2207
@@ -25,8 +25,11 @@ for api in "${apis[@]}"; do
         echo no | avdmanager create avd -n "$avd" -k "system-images;android-$api;$tag;$abi" \
             -d "$device" >/dev/null 2>&1
     emulator -avd "$avd" -port $PORT -no-window -no-audio -no-boot-anim -no-snapshot >/dev/null 2>&1 &
-    adb wait-for-device
-    until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done
+    until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+        # an emulator that died at the start would be waited for forever
+        kill -0 $! 2>/dev/null || { echo "API $api: the emulator did not start"; failed+=("$api"); continue 2; }
+        sleep 2
+    done
     sleep 15 # first boot: let the launcher and the media provider settle
     scripts/e2e.sh || failed+=("$api")
     adb emu kill >/dev/null
