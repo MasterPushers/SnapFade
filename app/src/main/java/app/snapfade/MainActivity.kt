@@ -31,7 +31,7 @@ class MainActivity : Activity() {
         override fun run() { refresh(); handler.postDelayed(this, 60_000) }
     }
     private val watcher by lazy {
-        object : FileObserver(Shots.dir(this), CLOSE_WRITE or DELETE) {
+        object : FileObserver(Shots.dir(this), CLOSE_WRITE or MOVED_TO or DELETE) { // a grab is moved into place
             override fun onEvent(event: Int, path: String?) { handler.post(::refresh) }
         }
     }
