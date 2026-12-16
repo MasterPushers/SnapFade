@@ -28,11 +28,13 @@ wait_for() { # wait_for <seconds> <command...>
 check() { # check <what should be true> <command...>
     if "${@:2}"; then echo "  ok    $1"; else
         echo "  FAIL  $1"
+        echo "        in front: $(dev dumpsys window | grep -m1 mCurrentFocus | sed 's/^ *//')"
         fails=$((fails + 1))
     fi
 }
 tap() { # tap the first view with exactly this text or description
     local b
+    dev rm -f /sdcard/e2e-ui.xml # a dump that fails must not leave the previous screen to match
     dev uiautomator dump /sdcard/e2e-ui.xml >/dev/null 2>&1
     b=$(dev cat /sdcard/e2e-ui.xml | tr '>' '\n' | grep -E "(text|content-desc)=\"$1\"" | head -1 |
         sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/')
@@ -107,7 +109,7 @@ echo "2. unless it is what an editor saved from a shot that Edit handed to it"
 dev run-as $PKG touch cache/shots/$old # newest shot, so the first row of the list
 dev input keyevent KEYCODE_HOME
 dev am start -W -n $PKG/.MainActivity >/dev/null # coming back redraws the list
-check "Edit tapped in the list" wait_for 10 tap Edit
+check "Edit tapped in the list" wait_for 30 tap Edit # slow CI emulators can take that long
 sleep 1
 dev input keyevent KEYCODE_HOME # away from the editor chooser
 plant external_primary Pictures/e2e/ $edited
