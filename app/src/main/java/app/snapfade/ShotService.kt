@@ -52,7 +52,10 @@ class ShotService : Service() {
         running = true
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        intent?.getStringExtra(EditActivity.EXTRA_NAME)?.let { showOverlay(File(Shots.dir(this), it)) }
+        return START_STICKY
+    }
 
     override fun onDestroy() {
         running = false
@@ -127,6 +130,10 @@ class ShotService : Service() {
             Shots.share(this, file)
             removeOverlay()
         }
+        view.findViewById<View>(R.id.delete).setOnClickListener {
+            Shots.remove(this, file)
+            removeOverlay()
+        }
         view.findViewById<View>(R.id.dismiss).setOnClickListener { removeOverlay() }
 
         val lp = WindowManager.LayoutParams(
@@ -163,7 +170,7 @@ class ShotService : Service() {
 
     companion object {
         const val OVERLAY_MS = 6_000L
-        const val OVERLAY_BOTTOM_DP = 110
+        const val OVERLAY_BOTTOM_DP = 140
         const val OVERLAY_END_DP = 16
         private const val CHANNEL = "quiet"
         private const val NOTIF_ID = 1
@@ -172,6 +179,10 @@ class ShotService : Service() {
             private set
 
         fun start(ctx: Context) = ctx.startForegroundService(Intent(ctx, ShotService::class.java))
+        /** startService, not startForegroundService: the service already runs and would miss the startForeground deadline. */
+        fun showPopup(ctx: Context, f: File) {
+            if (running) ctx.startService(Intent(ctx, ShotService::class.java).putExtra(EditActivity.EXTRA_NAME, f.name))
+        }
         fun stop(ctx: Context) = ctx.stopService(Intent(ctx, ShotService::class.java))
     }
 }

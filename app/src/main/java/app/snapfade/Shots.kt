@@ -92,20 +92,11 @@ object Shots {
         ctx.startActivity(Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    /**
-     * Opens the shot in an image editor (crop, markup). The gallery copy is gone by now, so the
-     * OEM screenshot preview's own Edit button has nothing to open; this is the replacement.
-     * Read-only grant on purpose: with write access Pixel Markup truncates the file on open
-     * (0 bytes, blank canvas). Editors save their result as a new gallery file instead; if it
-     * lands in the Screenshots folder the observer picks it up as a fresh temporary shot.
-     */
-    fun edit(ctx: Context, f: File) {
-        val intent = Intent(Intent.ACTION_EDIT).apply {
-            setDataAndType(uri(ctx, f), mime(f))
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        ctx.startActivity(Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
+    fun edit(ctx: Context, f: File) = ctx.startActivity(
+        Intent(ctx, EditActivity::class.java)
+            .putExtra(EditActivity.EXTRA_NAME, f.name)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+    )
 
     fun scheduleExpiry(ctx: Context, f: File) {
         WorkManager.getInstance(ctx).enqueueUniqueWork(

@@ -26,7 +26,7 @@ Every screenshot you take gets saved permanently. Most are throwaway: a quick sh
 - **Clipboard first** — screenshot goes straight to clipboard, gallery stays clean
 - **Save popup** — tap Save to keep it permanently, or let it fade
 - **Custom expiry** — auto-deletes after 1h / 3h / 6h / 12h / 24h
-- **Edit** — crop or mark up in your image editor before it fades
+- **Edit** — crop, draw, add arrows, boxes, highlights and text, or pixelate what others should not see
 - **Share** — share directly from the app
 - **In-app history** — see all screenshots with countdown timers, copy again, save, edit, share, or delete
 
@@ -62,14 +62,14 @@ adb shell appops set app.snapfade MANAGE_EXTERNAL_STORAGE allow
 ShotService (foreground Service, specialUse)
 ├── ContentObserver on MediaStore  → detects new screenshots
 ├── grab()                         → cache file, delete gallery copy, clipboard, schedule expiry
-└── showOverlay()                  → TYPE_APPLICATION_OVERLAY popup at the bottom (Save / Edit / Share / dismiss)
+└── showOverlay()                  → TYPE_APPLICATION_OVERLAY popup at the bottom (Save / Edit / Share / Delete / dismiss)
 
 BootReceiver           → restarts ShotService after reboot if the user turned it on
 
 Shots (object)
 ├── copyToClipboard()  → FileProvider URI + grantUriPermission to systemui
 ├── share()            → ACTION_SEND intent with image URI
-├── edit()             → ACTION_EDIT intent, read-only URI grant; the editor saves a new file
+├── edit()             → opens EditActivity
 ├── scheduleExpiry()   → WorkManager OneTimeWorkRequest per file (configurable TTL)
 ├── saveToGallery()    → MediaStore insert with IS_PENDING pattern
 ├── remove()           → delete + cancel worker + clear clipboard
@@ -77,6 +77,8 @@ Shots (object)
 
 ExpireWorker           → per-file worker, fires after configured expiry
 MainActivity           → ListView of cached shots, live-refreshing via FileObserver
+EditActivity           → editor screen: tools, colours, size slider, undo / redo
+└── MarkupView         → draws and edits the shapes (Op.kt), crop, zoom; Pixelate.kt hides areas
 ```
 
 ## Design decisions
@@ -85,8 +87,9 @@ MainActivity           → ListView of cached shots, live-refreshing via FileObs
 - **Foreground service, not AccessibilityService:** v0.1–0.2 used an accessibility service to stay resident and draw the popup. That meant the Accessibility toggle plus the Android 13+ "restricted settings" hoop for sideloads. A `specialUse` foreground service with `SYSTEM_ALERT_WINDOW` does the same job with a plain "Turn on" button; the cost is one minimum-importance ongoing notification that most launchers don't even show.
 - **`MANAGE_EXTERNAL_STORAGE`:** required to delete other apps' screenshots without per-file confirmation. Fine for sideloading; Google Play would reject this.
 - **Per-file WorkManager jobs:** each screenshot gets its own timer. More precise than a single periodic sweep.
-- **Overlay bottom-right:** pill ~110dp above the bottom edge, right-aligned, where the thumb already is. OEM screenshot previews (vivo, Pixel, Samsung) occupy the bottom-left, so the right side stays clear. `ShotService.OVERLAY_BOTTOM_DP` / `OVERLAY_END_DP` are the knobs.
-- **Edit hands out a read-only URI:** Pixel Markup truncates a writable FileProvider file on open (0 bytes, blank canvas), so editors never get write access to the cached shot. They save a new file instead; if its name starts with `Screenshot` the observer catches it and it becomes the new temporary shot (same name replaces the original).
+- **Overlay bottom-right:** pill ~140dp above the bottom edge, right-aligned, where the thumb already is. OEM screenshot previews (vivo, Pixel, Samsung) occupy the bottom-left, so the right side stays clear. `ShotService.OVERLAY_BOTTOM_DP` / `OVERLAY_END_DP` are the knobs.
+- **Built-in editor:** Done replaces the cached shot, so nothing reaches the gallery until you tap Save. Built with plain Android views, no new runtime dependency.
+- **Pixelate shuffles the squares:** plain pixelated text can be recovered. Neighbouring squares are swapped and their colours shifted to make that harder, not impossible. For passwords, draw over them with a thick black pen.
 - **R8 minification:** shrinks the APK from 7.4MB to under 500KB by stripping unused AndroidX classes.
 
 ## Limitations

@@ -51,6 +51,13 @@
         android:tint="#F0F0F0" />
 
     <ImageButton
+        android:id="@+id/delete"
+        style="@style/IconBtn"
+        android:contentDescription="@string/delete"
+        android:src="@drawable/ic_delete"
+        android:tint="#F0F0F0" />
+
+    <ImageButton
         android:id="@+id/dismiss"
         style="@style/IconBtn"
         android:contentDescription="@string/dismiss"
