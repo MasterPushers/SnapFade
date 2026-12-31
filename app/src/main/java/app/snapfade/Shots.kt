@@ -34,7 +34,6 @@ object Shots {
     private const val KEY_DELETE = "delete:"
     private const val KEY_OVERLAY_SEC = "overlay_sec"
     private const val KEY_OVERLAY_POS = "overlay_pos"
-    private const val KEY_ALL_PHOTOS = "all_photos"
     const val DEFAULT_TTL_HOURS = 6
     val EXPIRY_OPTIONS = intArrayOf(1, 3, 6, 12, 24)
     const val DEFAULT_OVERLAY_SEC = 15
@@ -67,10 +66,6 @@ object Shots {
         prefs(ctx).getString(KEY_OVERLAY_POS, POS_BOTTOM_RIGHT) ?: POS_BOTTOM_RIGHT
 
     fun setOverlayPos(ctx: Context, pos: String) = prefs(ctx).edit().putString(KEY_OVERLAY_POS, pos).apply()
-
-    fun isAllPhotos(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ALL_PHOTOS, false)
-
-    fun setAllPhotos(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean(KEY_ALL_PHOTOS, on).apply()
 
     // read as UTC whatever the phone's zone is: a formatter keeps the zone it was built in, the phone may not
     private val stamp = SimpleDateFormat("yyyyMMddHHmmss", Locale.US).apply {

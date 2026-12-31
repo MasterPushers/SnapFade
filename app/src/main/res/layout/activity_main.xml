@@ -114,25 +114,6 @@
             <RadioButton style="@style/Seg" />
         </RadioGroup>
 
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingTop="14dp">
-
-            <TextView
-                style="@style/Label"
-                android:layout_width="0dp"
-                android:layout_weight="1"
-                android:text="@string/all_photos_label" />
-
-            <Switch
-                android:id="@+id/all_photos"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content" />
-        </LinearLayout>
-
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"

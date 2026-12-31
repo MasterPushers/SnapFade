@@ -20,7 +20,6 @@ import android.widget.ImageView
 import android.widget.ListView
 import android.widget.RadioButton
 import android.widget.RadioGroup
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
@@ -67,7 +66,6 @@ class MainActivity : Activity() {
         setupExpiry()
         setupOverlayDuration()
         setupOverlayPosition()
-        setupAllPhotos()
     }
 
     private fun setupExpiry() {
@@ -103,12 +101,6 @@ class MainActivity : Activity() {
         group.setOnCheckedChangeListener { g, id ->
             Shots.setOverlayPos(this, Shots.OVERLAY_POSITIONS[g.indexOfChild(g.findViewById(id))])
         }
-    }
-
-    private fun setupAllPhotos() {
-        val sw = findViewById<Switch>(R.id.all_photos)
-        sw.isChecked = Shots.isAllPhotos(this)
-        sw.setOnCheckedChangeListener { _, isChecked -> Shots.setAllPhotos(this, isChecked) }
     }
 
     override fun onResume() {

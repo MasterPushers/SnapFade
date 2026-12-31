@@ -91,15 +91,10 @@ class ShotService : Service() {
     private fun onMediaChanged() {
         if (!Environment.isExternalStorageManager()) return // need All files access to delete
         val since = System.currentTimeMillis() / 1000 - 20
-        val selection = if (Shots.isAllPhotos(this)) {
-            "${Media.DATE_ADDED} >= ?"
-        } else {
-            "${Media.DATE_ADDED} >= ? AND (${Media.RELATIVE_PATH} LIKE '%Screenshot%' OR ${Media.DISPLAY_NAME} LIKE 'Screenshot%')"
-        }
         contentResolver.query(
             images,
             arrayOf(Media._ID, Media.DISPLAY_NAME, Media.OWNER_PACKAGE_NAME, Media.DATE_ADDED),
-            selection,
+            "${Media.DATE_ADDED} >= ? AND (${Media.RELATIVE_PATH} LIKE '%Screenshot%' OR ${Media.DISPLAY_NAME} LIKE 'Screenshot%')",
             arrayOf(since.toString()),
             "${Media.DATE_ADDED} DESC, ${Media._ID} DESC"
         )?.use { c ->
