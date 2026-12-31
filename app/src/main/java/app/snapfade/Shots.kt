@@ -18,7 +18,11 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 object Shots {
     const val CLIP_LABEL = "SnapFade"
@@ -26,8 +30,20 @@ object Shots {
     private const val PREFS = "snapfade"
     private const val KEY_TTL = "ttl_hours"
     private const val KEY_ENABLED = "enabled"
+    private const val KEY_EDITING = "editing"
+    private const val KEY_DELETE = "delete:"
+    private const val KEY_OVERLAY_SEC = "overlay_sec"
+    private const val KEY_OVERLAY_POS = "overlay_pos"
+    private const val KEY_ALL_PHOTOS = "all_photos"
     const val DEFAULT_TTL_HOURS = 6
     val EXPIRY_OPTIONS = intArrayOf(1, 3, 6, 12, 24)
+    const val DEFAULT_OVERLAY_SEC = 15
+    val OVERLAY_OPTIONS = intArrayOf(6, 10, 15, 30, 0) // 0 = keep until dismissed
+    const val POS_BOTTOM_LEFT = "BL"
+    const val POS_BOTTOM_RIGHT = "BR"
+    const val POS_TOP_LEFT = "TL"
+    const val POS_TOP_RIGHT = "TR"
+    val OVERLAY_POSITIONS = arrayOf(POS_BOTTOM_LEFT, POS_BOTTOM_RIGHT, POS_TOP_LEFT, POS_TOP_RIGHT)
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -40,6 +56,58 @@ object Shots {
     fun isEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ENABLED, false)
 
     fun setEnabled(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean(KEY_ENABLED, on).apply()
+
+    fun getOverlaySec(ctx: Context): Int = prefs(ctx).getInt(KEY_OVERLAY_SEC, DEFAULT_OVERLAY_SEC)
+
+    fun setOverlaySec(ctx: Context, sec: Int) = prefs(ctx).edit().putInt(KEY_OVERLAY_SEC, sec).apply()
+
+    fun overlayMs(ctx: Context): Long = getOverlaySec(ctx) * 1000L
+
+    fun getOverlayPos(ctx: Context): String =
+        prefs(ctx).getString(KEY_OVERLAY_POS, POS_BOTTOM_RIGHT) ?: POS_BOTTOM_RIGHT
+
+    fun setOverlayPos(ctx: Context, pos: String) = prefs(ctx).edit().putString(KEY_OVERLAY_POS, pos).apply()
+
+    fun isAllPhotos(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ALL_PHOTOS, false)
+
+    fun setAllPhotos(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean(KEY_ALL_PHOTOS, on).apply()
+
+    // read as UTC whatever the phone's zone is: a formatter keeps the zone it was built in, the phone may not
+    private val stamp = SimpleDateFormat("yyyyMMddHHmmss", Locale.US).apply {
+        isLenient = false
+        timeZone = TimeZone.getTimeZone("UTC")
+    }
+
+    /** The capture time in a media filename, digits only. */
+    private fun digits(name: String) = name.filter(Char::isDigit).take(14)
+
+    /**
+     * True when the capture time in a file's name is not the time its gallery row was created:
+     * an old file that a file manager, sync or restore has just copied, not a new capture.
+     * OEMs write the name in local time or UTC, so any whole quarter-hour offset counts as a match.
+     * A name without a timestamp cannot be judged and passes.
+     */
+    fun isStale(name: String, addedSec: Long): Boolean {
+        val shot = runCatching { stamp.parse(digits(name)) }.getOrNull() ?: return false
+        val lag = addedSec - shot.time / 1000
+        return abs(lag) > 15 * 3600 || Math.floorMod(lag + 20, 900L) > 120
+    }
+
+    /**
+     * True for what an editor saved from the shot last handed to it by [edit]: editors keep the
+     * capture time in the name ("..._edited", "...~2"), so the result looks stale and is ours anyway.
+     */
+    fun isOwnEdit(ctx: Context, name: String) = digits(name) == prefs(ctx).getString(KEY_EDITING, null)
+
+    /** Gallery rows whose delayed delete has not run yet, by shot name. On disk so they survive the process. */
+    fun pendingDeletes(ctx: Context): Map<String, Uri> = prefs(ctx).all
+        .filterKeys { it.startsWith(KEY_DELETE) }
+        .map { (k, v) -> k.removePrefix(KEY_DELETE) to Uri.parse(v.toString()) }.toMap()
+
+    /** commit, not apply: a Save that is lost with the process would be deleted on the next start. */
+    fun setPendingDelete(ctx: Context, name: String, src: Uri?) = prefs(ctx).edit()
+        .apply { if (src == null) remove(KEY_DELETE + name) else putString(KEY_DELETE + name, src.toString()) }
+        .commit()
 
     fun dir(ctx: Context): File = File(ctx.cacheDir, "shots").apply { mkdirs() }
 
@@ -100,6 +168,7 @@ object Shots {
      * lands in the Screenshots folder the observer picks it up as a fresh temporary shot.
      */
     fun edit(ctx: Context, f: File) {
+        prefs(ctx).edit().putString(KEY_EDITING, digits(f.name)).apply()
         val intent = Intent(Intent.ACTION_EDIT).apply {
             setDataAndType(uri(ctx, f), mime(f))
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)

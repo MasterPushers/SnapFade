@@ -57,7 +57,7 @@
 
         <TextView
             style="@style/Label"
-            android:paddingTop="28dp"
+            android:paddingTop="24dp"
             android:text="@string/expiry_label" />
 
         <RadioGroup
@@ -66,7 +66,7 @@
             android:layout_height="wrap_content"
             android:layout_marginEnd="-6dp"
             android:orientation="horizontal"
-            android:paddingTop="10dp">
+            android:paddingTop="8dp">
 
             <RadioButton style="@style/Seg" />
             <RadioButton style="@style/Seg" />
@@ -75,10 +75,68 @@
             <RadioButton style="@style/Seg" />
         </RadioGroup>
 
+        <TextView
+            style="@style/Label"
+            android:paddingTop="16dp"
+            android:text="@string/overlay_duration_label" />
+
+        <RadioGroup
+            android:id="@+id/overlay_duration"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="-6dp"
+            android:orientation="horizontal"
+            android:paddingTop="8dp">
+
+            <RadioButton style="@style/Seg" />
+            <RadioButton style="@style/Seg" />
+            <RadioButton style="@style/Seg" />
+            <RadioButton style="@style/Seg" />
+            <RadioButton style="@style/Seg" />
+        </RadioGroup>
+
+        <TextView
+            style="@style/Label"
+            android:paddingTop="16dp"
+            android:text="@string/overlay_position_label" />
+
+        <RadioGroup
+            android:id="@+id/overlay_position"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="-6dp"
+            android:orientation="horizontal"
+            android:paddingTop="8dp">
+
+            <RadioButton style="@style/Seg" />
+            <RadioButton style="@style/Seg" />
+            <RadioButton style="@style/Seg" />
+            <RadioButton style="@style/Seg" />
+        </RadioGroup>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingTop="14dp">
+
+            <TextView
+                style="@style/Label"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:text="@string/all_photos_label" />
+
+            <Switch
+                android:id="@+id/all_photos"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
+        </LinearLayout>
+
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:layout_marginTop="24dp"
+            android:layout_marginTop="18dp"
             android:background="@color/border" />
 
         <TextView
