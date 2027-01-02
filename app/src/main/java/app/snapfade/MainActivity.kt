@@ -31,7 +31,7 @@ class MainActivity : Activity() {
         override fun run() { refresh(); handler.postDelayed(this, 60_000) }
     }
     private val watcher by lazy {
-        object : FileObserver(Shots.dir(this), CLOSE_WRITE or DELETE) {
+        object : FileObserver(Shots.dir(this), CLOSE_WRITE or MOVED_TO or DELETE) {
             override fun onEvent(event: Int, path: String?) { handler.post(::refresh) }
         }
     }
@@ -64,6 +64,8 @@ class MainActivity : Activity() {
             Shots.toastCopied(this)
         }
         setupExpiry()
+        setupOverlayDuration()
+        setupOverlayPosition()
     }
 
     private fun setupExpiry() {
@@ -73,6 +75,31 @@ class MainActivity : Activity() {
         if (idx >= 0) (group.getChildAt(idx) as RadioButton).isChecked = true
         group.setOnCheckedChangeListener { g, id ->
             Shots.setTtlHours(this, Shots.EXPIRY_OPTIONS[g.indexOfChild(g.findViewById(id))])
+        }
+    }
+
+    private fun setupOverlayDuration() {
+        val group = findViewById<RadioGroup>(R.id.overlay_duration)
+        Shots.OVERLAY_OPTIONS.forEachIndexed { i, s ->
+            (group.getChildAt(i) as RadioButton).text = if (s == 0) getString(R.string.keep) else "${s}s"
+        }
+        val idx = Shots.OVERLAY_OPTIONS.indexOf(Shots.getOverlaySec(this))
+        if (idx >= 0) (group.getChildAt(idx) as RadioButton).isChecked = true
+        group.setOnCheckedChangeListener { g, id ->
+            Shots.setOverlaySec(this, Shots.OVERLAY_OPTIONS[g.indexOfChild(g.findViewById(id))])
+        }
+    }
+
+    private fun setupOverlayPosition() {
+        val group = findViewById<RadioGroup>(R.id.overlay_position)
+        val labels = arrayOf(
+            R.string.pos_bl, R.string.pos_br, R.string.pos_tl, R.string.pos_tr
+        )
+        labels.forEachIndexed { i, res -> (group.getChildAt(i) as RadioButton).setText(res) }
+        val idx = Shots.OVERLAY_POSITIONS.indexOf(Shots.getOverlayPos(this))
+        if (idx >= 0) (group.getChildAt(idx) as RadioButton).isChecked = true
+        group.setOnCheckedChangeListener { g, id ->
+            Shots.setOverlayPos(this, Shots.OVERLAY_POSITIONS[g.indexOfChild(g.findViewById(id))])
         }
     }
 

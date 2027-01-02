@@ -16,7 +16,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.MediaStore.Images.Media
-import android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY
+import android.provider.MediaStore.VOLUME_EXTERNAL
 import android.provider.Settings
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -33,10 +33,13 @@ class ShotService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var overlay: View? = null
-    private var lastId = -1L
+    private val seen = HashSet<Long>()
+    private val pendingDeletes = HashMap<String, Runnable>()
+    private var pendingCopy: Runnable? = null
+    private var countdownRunnable: Runnable? = null
     private var savedName: String? = null
     private val wm by lazy { getSystemService(WindowManager::class.java) }
-    private val images: Uri = Media.getContentUri(VOLUME_EXTERNAL_PRIMARY)
+    private val images: Uri = Media.getContentUri(VOLUME_EXTERNAL) // every volume: screenshots may be saved to an SD card
     private val dismissRunnable = Runnable { removeOverlay() }
 
     private val observer = object : ContentObserver(handler) {
@@ -48,6 +51,11 @@ class ShotService : Service() {
     override fun onCreate() {
         super.onCreate()
         startForeground(NOTIF_ID, notification())
+        // deletes that were still waiting when the process died; a shot we no longer hold stays where it is
+        Shots.pendingDeletes(this).forEach { (name, src) ->
+            if (File(Shots.dir(this), name).exists()) runCatching { contentResolver.delete(src, null, null) }
+            Shots.setPendingDelete(this, name, null)
+        }
         contentResolver.registerContentObserver(images, true, observer)
         running = true
     }
@@ -57,6 +65,9 @@ class ShotService : Service() {
     override fun onDestroy() {
         running = false
         contentResolver.unregisterContentObserver(observer)
+        cancelPendingCopy()
+        // turning off must not strand shots in the gallery
+        pendingDeletes.values.toList().forEach { handler.removeCallbacks(it); it.run() }
         removeOverlay()
         super.onDestroy()
     }
@@ -85,7 +96,7 @@ class ShotService : Service() {
         val since = System.currentTimeMillis() / 1000 - 20
         contentResolver.query(
             images,
-            arrayOf(Media._ID, Media.DISPLAY_NAME, Media.OWNER_PACKAGE_NAME),
+            arrayOf(Media._ID, Media.DISPLAY_NAME, Media.OWNER_PACKAGE_NAME, Media.DATE_ADDED),
             "${Media.DATE_ADDED} >= ? AND (${Media.RELATIVE_PATH} LIKE '%Screenshot%' OR ${Media.DISPLAY_NAME} LIKE 'Screenshot%')",
             arrayOf(since.toString()),
             "${Media.DATE_ADDED} DESC, ${Media._ID} DESC"
@@ -93,20 +104,64 @@ class ShotService : Service() {
             if (!c.moveToFirst()) return
             val id = c.getLong(0)
             val name = c.getString(1)
-            if (id == lastId || c.getString(2) == packageName || name == savedName) return // seen, or our own Save
-            lastId = id
-            grab(ContentUris.withAppendedId(images, id), name)
+            if (c.getString(2) == packageName || name == savedName || !seen.add(id)) return // our own Save, or seen
+            // an old image pasted by a file manager is not a capture, unless it is what an editor saved from Edit
+            if (Shots.isStale(name, c.getLong(3)) && !Shots.isOwnEdit(this, name)) return
+            if (!grab(ContentUris.withAppendedId(images, id), name)) seen.remove(id) // look again on its next change
         }
     }
 
-    private fun grab(src: Uri, name: String) {
+    /** False while there is nothing to read: some apps add the gallery row before they write the file. */
+    private fun copy(src: Uri, file: File): Boolean {
+        val tmp = File(cacheDir, "grab.tmp") // not straight into the shot: a failed read must not wipe one we hold
+        val n = runCatching {
+            contentResolver.openInputStream(src)?.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+        }.getOrNull() ?: 0
+        return n > 0 && tmp.renameTo(file)
+    }
+
+    /** False when the row is not readable yet; it is looked at again on its next change. */
+    private fun grab(src: Uri, name: String): Boolean {
         Shots.sweep(this)
         val file = File(Shots.dir(this), name)
-        contentResolver.openInputStream(src)?.use { i -> file.outputStream().use { i.copyTo(it) } } ?: return
-        contentResolver.delete(src, null, null)
-        Shots.copyToClipboard(this, file)
+        if (!copy(src, file)) return false
+        // other apps are handed the gallery file and read it back (on-screen translation, Pixel Capture more),
+        // so it outlives the grab for DELETE_DELAY_MS
+        val delete = Runnable {
+            pendingDeletes.remove(name)
+            // a different size by now: it was still being written at the grab, or edited in place. Keep the final one.
+            val size = runCatching { contentResolver.openFileDescriptor(src, "r")?.use { it.statSize } }.getOrNull()
+            if (file.exists() && size != null && size != file.length()) copy(src, file)
+            runCatching { contentResolver.delete(src, null, null) }
+            Shots.setPendingDelete(this, name, null)
+        }
+        pendingDeletes[name] = delete
+        Shots.setPendingDelete(this, name, src) // on disk too: the process can die inside the delay
+        handler.postDelayed(delete, DELETE_DELAY_MS)
         Shots.scheduleExpiry(this, file)
+
+        // Delay clipboard copy by COPY_DELAY_SEC so OEM screenshot UIs (e.g. Nothing OS, Pixel)
+        // aren't immediately dismissed by Android's clipboard chip; a newer capture (long screenshot)
+        // cancels the earlier shot's pending copy and starts its own countdown.
+        cancelPendingCopy()
+        val copy = Runnable {
+            pendingCopy = null
+            countdownRunnable?.let { handler.removeCallbacks(it) }
+            countdownRunnable = null
+            Shots.copyToClipboard(this, file)
+            overlay?.findViewById<android.widget.TextView>(R.id.label)?.setText(R.string.copied_short)
+        }
+        pendingCopy = copy
+        handler.postDelayed(copy, COPY_DELAY_SEC * 1000L)
         showOverlay(file)
+        return true
+    }
+
+    private fun cancelPendingCopy() {
+        pendingCopy?.let { handler.removeCallbacks(it) }
+        pendingCopy = null
+        countdownRunnable?.let { handler.removeCallbacks(it) }
+        countdownRunnable = null
     }
 
     private fun showOverlay(file: File) {
@@ -114,21 +169,50 @@ class ShotService : Service() {
         if (!Settings.canDrawOverlays(this)) return Shots.toastCopied(this)
 
         val view = LayoutInflater.from(this).inflate(R.layout.overlay_shot, null)
+        val label = view.findViewById<android.widget.TextView>(R.id.label)
+        var remaining = COPY_DELAY_SEC
+        label.text = getString(R.string.copy_countdown, remaining)
+        label.setOnClickListener {
+            cancelPendingCopy()
+            Shots.copyToClipboard(this, file)
+            label.setText(R.string.copied_short)
+        }
+        val tick = object : Runnable {
+            override fun run() {
+                remaining--
+                if (remaining > 0 && overlay === view && pendingCopy != null) {
+                    label.text = getString(R.string.copy_countdown, remaining)
+                    handler.postDelayed(this, 1_000L)
+                }
+            }
+        }
+        countdownRunnable = tick
+        handler.postDelayed(tick, 1_000L)
+
         view.findViewById<View>(R.id.save).setOnClickListener {
-            saveToGallery(file)
+            // still in the gallery during the delete delay: leaving it there is the save
+            pendingDeletes.remove(file.name)?.let {
+                handler.removeCallbacks(it)
+                Shots.setPendingDelete(this, file.name, null)
+            } ?: saveToGallery(file)
             toast(getString(R.string.saved))
             removeOverlay()
         }
         view.findViewById<View>(R.id.edit).setOnClickListener {
+            cancelPendingCopy()
             Shots.edit(this, file)
             removeOverlay()
         }
         view.findViewById<View>(R.id.share).setOnClickListener {
+            cancelPendingCopy()
             Shots.share(this, file)
             removeOverlay()
         }
         view.findViewById<View>(R.id.dismiss).setOnClickListener { removeOverlay() }
 
+        val pos = Shots.getOverlayPos(this)
+        val isTop = pos == Shots.POS_TOP_LEFT || pos == Shots.POS_TOP_RIGHT
+        val isLeft = pos == Shots.POS_BOTTOM_LEFT || pos == Shots.POS_TOP_LEFT
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -136,19 +220,23 @@ class ShotService : Service() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
-            // bottom-right: OEM screenshot previews (vivo, Pixel, Samsung) sit bottom-left
-            gravity = Gravity.BOTTOM or Gravity.END
+            // Explicit LEFT/RIGHT (not END/START) so RTL locales never flip or misplace the popup
+            gravity = (if (isTop) Gravity.TOP else Gravity.BOTTOM) or
+                (if (isLeft) Gravity.LEFT else Gravity.RIGHT)
             val d = resources.displayMetrics.density
-            x = (OVERLAY_END_DP * d).toInt()
-            y = (OVERLAY_BOTTOM_DP * d).toInt()
+            x = (OVERLAY_EDGE_DP * d).toInt()
+            y = ((if (isTop) OVERLAY_TOP_DP else OVERLAY_BOTTOM_DP) * d).toInt()
         }
         if (runCatching { wm.addView(view, lp) }.isFailure) return Shots.toastCopied(this)
         overlay = view
-        handler.postDelayed(dismissRunnable, OVERLAY_MS)
+        val delayMs = Shots.overlayMs(this)
+        if (delayMs > 0) handler.postDelayed(dismissRunnable, delayMs)
     }
 
     private fun removeOverlay() {
         handler.removeCallbacks(dismissRunnable)
+        countdownRunnable?.let { handler.removeCallbacks(it) }
+        countdownRunnable = null
         overlay?.let { runCatching { wm.removeView(it) } }
         overlay = null
     }
@@ -162,9 +250,11 @@ class ShotService : Service() {
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     companion object {
-        const val OVERLAY_MS = 6_000L
+        const val COPY_DELAY_SEC = 6
+        const val DELETE_DELAY_MS = 10_000L
         const val OVERLAY_BOTTOM_DP = 110
-        const val OVERLAY_END_DP = 16
+        const val OVERLAY_TOP_DP = 56
+        const val OVERLAY_EDGE_DP = 16
         private const val CHANNEL = "quiet"
         private const val NOTIF_ID = 1
 

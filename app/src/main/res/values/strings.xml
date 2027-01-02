@@ -13,14 +13,22 @@
     <string name="notif_text">Running</string>
     <string name="copied">Copied to clipboard</string>
     <string name="copied_short">Copied</string>
+    <string name="copy_countdown">Copy (%1$d)</string>
     <string name="share">Share</string>
     <string name="edit">Edit</string>
     <string name="expiry_label">Auto-delete after</string>
+    <string name="overlay_duration_label">Popup duration</string>
+    <string name="keep">Keep</string>
+    <string name="overlay_position_label">Popup position</string>
+    <string name="pos_bl">Bot-L</string>
+    <string name="pos_br">Bot-R</string>
+    <string name="pos_tl">Top-L</string>
+    <string name="pos_tr">Top-R</string>
     <string name="tap_to_copy">Tap to copy again</string>
     <string name="time_left">%1$dh %2$dm left</string>
     <string name="empty">Nothing here.\nTake a screenshot.</string>
     <string name="save">Save</string>
     <string name="dismiss">Dismiss</string>
     <string name="delete">Delete now</string>
-    <string name="saved">Saved to Pictures/Screenshots</string>
+    <string name="saved">Saved to gallery</string>
 </resources>
