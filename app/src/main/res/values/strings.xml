@@ -13,6 +13,7 @@
     <string name="notif_text">Running</string>
     <string name="copied">Copied to clipboard</string>
     <string name="copied_short">Copied</string>
+    <string name="copy_countdown">Copy (%1$d)</string>
     <string name="share">Share</string>
     <string name="edit">Edit</string>
     <string name="expiry_label">Auto-delete after</string>

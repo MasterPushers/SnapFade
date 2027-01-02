@@ -35,6 +35,8 @@ class ShotService : Service() {
     private var overlay: View? = null
     private val seen = HashSet<Long>()
     private val pendingDeletes = HashMap<String, Runnable>()
+    private var pendingCopy: Runnable? = null
+    private var countdownRunnable: Runnable? = null
     private var savedName: String? = null
     private val wm by lazy { getSystemService(WindowManager::class.java) }
     private val images: Uri = Media.getContentUri(VOLUME_EXTERNAL) // every volume: screenshots may be saved to an SD card
@@ -63,6 +65,7 @@ class ShotService : Service() {
     override fun onDestroy() {
         running = false
         contentResolver.unregisterContentObserver(observer)
+        cancelPendingCopy()
         // turning off must not strand shots in the gallery
         pendingDeletes.values.toList().forEach { handler.removeCallbacks(it); it.run() }
         removeOverlay()
@@ -135,10 +138,30 @@ class ShotService : Service() {
         pendingDeletes[name] = delete
         Shots.setPendingDelete(this, name, src) // on disk too: the process can die inside the delay
         handler.postDelayed(delete, DELETE_DELAY_MS)
-        Shots.copyToClipboard(this, file)
         Shots.scheduleExpiry(this, file)
+
+        // Delay clipboard copy by COPY_DELAY_SEC so OEM screenshot UIs (e.g. Nothing OS, Pixel)
+        // aren't immediately dismissed by Android's clipboard chip; a newer capture (long screenshot)
+        // cancels the earlier shot's pending copy and starts its own countdown.
+        cancelPendingCopy()
+        val copy = Runnable {
+            pendingCopy = null
+            countdownRunnable?.let { handler.removeCallbacks(it) }
+            countdownRunnable = null
+            Shots.copyToClipboard(this, file)
+            overlay?.findViewById<android.widget.TextView>(R.id.label)?.setText(R.string.copied_short)
+        }
+        pendingCopy = copy
+        handler.postDelayed(copy, COPY_DELAY_SEC * 1000L)
         showOverlay(file)
         return true
+    }
+
+    private fun cancelPendingCopy() {
+        pendingCopy?.let { handler.removeCallbacks(it) }
+        pendingCopy = null
+        countdownRunnable?.let { handler.removeCallbacks(it) }
+        countdownRunnable = null
     }
 
     private fun showOverlay(file: File) {
@@ -146,6 +169,26 @@ class ShotService : Service() {
         if (!Settings.canDrawOverlays(this)) return Shots.toastCopied(this)
 
         val view = LayoutInflater.from(this).inflate(R.layout.overlay_shot, null)
+        val label = view.findViewById<android.widget.TextView>(R.id.label)
+        var remaining = COPY_DELAY_SEC
+        label.text = getString(R.string.copy_countdown, remaining)
+        label.setOnClickListener {
+            cancelPendingCopy()
+            Shots.copyToClipboard(this, file)
+            label.setText(R.string.copied_short)
+        }
+        val tick = object : Runnable {
+            override fun run() {
+                remaining--
+                if (remaining > 0 && overlay === view && pendingCopy != null) {
+                    label.text = getString(R.string.copy_countdown, remaining)
+                    handler.postDelayed(this, 1_000L)
+                }
+            }
+        }
+        countdownRunnable = tick
+        handler.postDelayed(tick, 1_000L)
+
         view.findViewById<View>(R.id.save).setOnClickListener {
             // still in the gallery during the delete delay: leaving it there is the save
             pendingDeletes.remove(file.name)?.let {
@@ -156,10 +199,12 @@ class ShotService : Service() {
             removeOverlay()
         }
         view.findViewById<View>(R.id.edit).setOnClickListener {
+            cancelPendingCopy()
             Shots.edit(this, file)
             removeOverlay()
         }
         view.findViewById<View>(R.id.share).setOnClickListener {
+            cancelPendingCopy()
             Shots.share(this, file)
             removeOverlay()
         }
@@ -190,6 +235,8 @@ class ShotService : Service() {
 
     private fun removeOverlay() {
         handler.removeCallbacks(dismissRunnable)
+        countdownRunnable?.let { handler.removeCallbacks(it) }
+        countdownRunnable = null
         overlay?.let { runCatching { wm.removeView(it) } }
         overlay = null
     }
@@ -203,6 +250,7 @@ class ShotService : Service() {
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     companion object {
+        const val COPY_DELAY_SEC = 6
         const val DELETE_DELAY_MS = 10_000L
         const val OVERLAY_BOTTOM_DP = 110
         const val OVERLAY_TOP_DP = 56
